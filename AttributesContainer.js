@@ -143,6 +143,25 @@ export default class AttributeContainer {
 	}
 
 	/**
+	 * Creates a new element and resizes containers if necessary
+	 * @returns {number} id of new initialized element
+	 */
+	newElements ( n = 1 ) {
+		const ids = new Array( n );
+
+		for ( let i = 0; i < n; ++i ) {
+			let id = this.#nextUnallocatedIndex( ) ?? this.#nextIndex++;
+			this.#refs[ id ] = 0;
+			ids[ i ] = id;
+
+			if( this.#nextIndex == this.#capacity )
+				this.#resize( );
+		}
+
+		return ids;
+	}
+
+	/**
 	 * Removes given element from containers
 	 * @param {number} index 
 	 */

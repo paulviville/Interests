@@ -12,7 +12,7 @@ export default class Loan {
 	// #interestRepayments = this.#months.addAttribute( "interestRepayments" ); 
 	
 	#balances = [ ];
-	#monthlyRate = [ ];
+	#monthlyRates = [ ];
 	#installments = [ ];
 	#prepayments = [ ];
 	#disbursments = [ ]; 
@@ -26,38 +26,107 @@ export default class Loan {
 	#initialDuration;
 
 	constructor ( principalAmount, duration, yearlyRate, startDate ) {
-		console.log( `Loan - constructor ${principalAmount}, ${duration} months, ${rate}%` );
+		console.log( `Loan - constructor ${principalAmount}, ${duration} months, ${yearlyRate}%` );
 		
 		this.#principalAmount = principalAmount;
 		this.#initialDuration = duration;
 		this.#duration = duration;
 		this.#yearlyRate = yearlyRate / 100;
-		this.#monthlyRate = this.#yearlyRate / 12;
 		this.#startDate = startDate;
+
+		this.#initializeData( );
 	}
 
 	#computeInstallment ( balance, duration, monthlyRate ) {
 		const l = balance;
-		const r = monthlyRate;
 		const d = duration;
+		const r = monthlyRate;
 
-		return l * r * Math.pow(1 + r, d) / (Math.pow(1 + r, r) - 1);
+		return (l * r * Math.pow(1 + r, d) / (Math.pow(1 + r, d) - 1));
 	}
 
 	#initializeData ( ) {
-		const initialInstallment = this.#computeInstallment( this.#principalAmount, this.#duration, this.#monthlyRate );
-
-		for ( let month = 0; month < duration; ++month ) {
-			this.#monthlyRate[ month ] = this.#monthlyRate;
+		const monthlyRate = this.#yearlyRate / 12;
+		const initialInstallment = this.#computeInstallment( this.#principalAmount, this.#duration, monthlyRate );
+		console.log(initialInstallment)
+		for ( let month = 0; month < this.#duration; ++month ) {
+			this.#monthlyRates[ month ] = monthlyRate;
 			this.#installments[ month ] = initialInstallment;
 			this.#prepayments[ month ] = 0;
+			
+			// this.#balances[ month ] = this.#principalAmount - month * initialInstallment;
+		}
+
+		this.#interestRepayments[ 0 ] = this.#monthlyRates[ 0 ] * this.#principalAmount;
+		this.#principalRepayments[ 0 ] = this.#installments[ 0 ] - this.#interestRepayments[ 0 ];
+		this.#balances[ 0 ] = (1 + this.#monthlyRates[ 0 ]) * this.#principalAmount - this.#installments[ 0 ]
+		let principal = this.#principalAmount;
+
+		for ( let month = 0; month < this.#duration; ++month ) {
+			this.#interestRepayments[ month ] = (this.#monthlyRates[ month ] * principal);
+			this.#principalRepayments[ month ] = (this.#installments[ month ] - this.#interestRepayments[ month ]);
+			principal = ( principal - this.#principalRepayments[ month ] );
+			this.#balances[ month ] = principal;
 		}
 	}
 
+	// clear ( duration, offset = 0 ) {
+
+	// }
+
 	setInstallments ( installment, duration, offset = 0 ) {
 		for ( let month = offset; month < duration; ++month ) {
-
+			this.#installments[ month ] = installment;
 		}
+	}
+
+	setMonthlyRates ( monthlyRate, duration, offset = 0 ) {
+		for ( let month = offset; month < duration; ++month ) {
+			this.#monthlyRates[ month ] = monthlyRate;
+		}
+	}
+
+	computePayments ( duration, offset = 0 ) {
+		let principal = this.#balances[ month ];
+
+		for ( let month = offset; month < duration; ++month ) {
+			this.#interestRepayments[ month ] = (this.#monthlyRates[ month ] * principal);
+			this.#principalRepayments[ month ] = (this.#installments[ month ] - this.#interestRepayments[ month ]);
+			principal = ( principal - this.#principalRepayments[ month ] );
+			this.#balances[ month ] = principal;
+		}
+	}
+
+
+	log ( detailedMonthly = true, detailedYearly = true ) {
+		let totalPrincipal = 0;
+		let totalInterests = 0;
+		let totalInstallments = 0;
+
+		let yearlyPrincipal = 0;
+		let yearlyInterests = 0;
+		let yearlyInstallment = 0;
+
+		for ( let m = 0; m < this.#duration; ++m ) {
+			if ( detailedMonthly )
+				 console.log( `${ m }| balance: ${this.#balances[ m ].toFixed( 2 )} | installment: ${this.#installments[ m ].toFixed( 2 )} | interest: ${this.#interestRepayments[ m ].toFixed( 2 )} | principal: ${this.#principalRepayments[ m ].toFixed( 2 )} | ${this.#prepayments[ m ]}` );
+			totalPrincipal += this.#principalRepayments[ m ];
+			totalInterests += this.#interestRepayments[ m ];
+			totalInstallments += this.#installments[ m ];
+
+			yearlyPrincipal += this.#principalRepayments[ m ];
+			yearlyInterests += this.#interestRepayments[ m ];
+			yearlyInstallment += this.#installments[ m ];
+
+			if ( detailedYearly && (m+1) % 12 == 0 ) {
+				console.log(`yearly: balance ${this.#balances[m].toFixed(2)} | principal ${ yearlyPrincipal.toFixed( 2 ) } | interests ${ yearlyInterests.toFixed( 2 ) } | installments ${ yearlyInstallment.toFixed( 2 ) }`)
+				yearlyPrincipal = 0;
+				yearlyInterests = 0;
+				yearlyInstallment = 0;
+			}
+		}
+
+		console.log( `total interests: ${ totalInterests.toFixed( 2 ) } | total principal ${ totalPrincipal.toFixed( 2 ) } | total installments ${ totalInstallments.toFixed( 2 ) }` );
 	}
 }
 

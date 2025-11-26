@@ -45,6 +45,15 @@ export default class Loan {
 		return (l * r * Math.pow(1 + r, d) / (Math.pow(1 + r, d) - 1));
 	}
 
+	#recomputeInstallment ( month ) {
+		const l = this.#balances[ month ] - this.#prepayments[ month ];
+		const d = this.#duration - month;
+		const r = this.#monthlyRates[ month ];
+
+		const installment = (l * r * Math.pow(1 + r, d) / (Math.pow(1 + r, d) - 1));
+		this.setInstallments( installment, this.#duration, month );
+	}
+
 	#initializeData ( ) {
 		const monthlyRate = this.#yearlyRate / 12;
 		const initialInstallment = this.#computeInstallment( this.#principalAmount, this.#duration, monthlyRate );
@@ -87,16 +96,29 @@ export default class Loan {
 	}
 
 	computePayments ( duration, offset = 0 ) {
-		let principal = this.#balances[ month ];
+		let principal = this.#balances[ offset ];
 
 		for ( let month = offset; month < duration; ++month ) {
-			this.#interestRepayments[ month ] = (this.#monthlyRates[ month ] * principal);
+			principal -= this.#prepayments[ month ];
+			if ( principal < 0 ) {
+				principal = 0; 
+			}
+			this.#interestRepayments[ month ] = (this.#monthlyRates[ month ] * (principal));
 			this.#principalRepayments[ month ] = (this.#installments[ month ] - this.#interestRepayments[ month ]);
 			principal = ( principal - this.#principalRepayments[ month ] );
+
 			this.#balances[ month ] = principal;
+
 		}
 	}
 
+	earlyRepayment ( month, amount, computeInstallment = false ) {
+		this.#prepayments[ month ] = amount;
+		if ( computeInstallment ) {
+			this.#recomputeInstallment( month );
+		}
+
+	}
 
 	log ( detailedMonthly = true, detailedYearly = true ) {
 		let totalPrincipal = 0;
@@ -128,9 +150,23 @@ export default class Loan {
 
 		console.log( `total interests: ${ totalInterests.toFixed( 2 ) } | total principal ${ totalPrincipal.toFixed( 2 ) } | total installments ${ totalInstallments.toFixed( 2 ) }` );
 	}
+
+	logMonth ( m ) {
+		console.log( `${ m }| balance: ${this.#balances[ m ].toFixed( 2 )} | installment: ${this.#installments[ m ].toFixed( 2 )} | interest: ${this.#interestRepayments[ m ].toFixed( 2 )} | principal: ${this.#principalRepayments[ m ].toFixed( 2 )} | ${this.#prepayments[ m ]}` );
+	}
+
+	get balances ( ) {
+		return this.#balances;
+	}
+
+	get installments ( ) {
+		return this.#installments;
+	}
+
+	get interests ( ) {
+		return this.#interestRepayments;
+	}
 }
-
-
 
 // const r = interestRate / 12 / 100;
 // const newPrincipal = remainingPrincipal - prepayment;

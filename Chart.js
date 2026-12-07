@@ -2,11 +2,13 @@
  * SVG time chart, one value per loan and per month.
  *
  * render( model ) with model:
- *   series:   [ { id, name, color, start, values: [ ], marks: [ month ] } ]
+ *   series:   [ { id, name, color, start, values: [ ], lower: [ ], marks: [ month ] } ]
+ *             `lower` is optional: the part of each value drawn darker, at the bottom
  *   from, to: displayed months (inclusive)
  *   columns:  columns or curves
- *   stacked:  cumulative or separate. Separate columns get one panel per loan.
+ *   stacked:  cumulative or separate. Separate loans get one panel each, except plain curves.
  *   selected: highlighted month or null
+ *   width:    optional, for a chart that is not displayed yet. Default: the width of its container.
  */
 ( function ( ) {
 	const NS = "http://www.w3.org/2000/svg";
@@ -75,12 +77,12 @@
 		function render ( newModel ) {
 			model = newModel;
 			const { series, from, to, columns, stacked } = model;
-			const width = Math.max( 260, container.clientWidth );
+			const width = model.width ?? Math.max( 260, container.clientWidth );
 			slot = ( width - MARGIN.left - MARGIN.right ) / ( to - from + 1 );
 			x = at => MARGIN.left + ( at - from + 0.5 ) * slot;
 
 			// Panels share one vertical scale so that loans stay comparable
-			const split = columns && !stacked && series.length > 1;
+			const split = !stacked && series.length > 1 && ( columns || series.some( s => s.lower ) );
 			const groups = split ? series.map( s => [ s ] ) : [ series ];
 			const panelHeight = split ? Math.max( 80, HEIGHT / groups.length ) : HEIGHT;
 			const max = highest( model );
@@ -110,7 +112,7 @@
 						const low = stacked ? base.get( at ) ?? 0 : 0;
 						const high = low + valueAt( s, at );
 						base.set( at, high );
-						points.push( { at, low: y( low ), high: y( high ) } );
+						points.push( { at, low: y( low ), high: y( high ), middle: s.lower && y( low + s.lower[ at - s.start ] ) } );
 					}
 					panel.layers.push( { s, points } );
 				}
@@ -135,15 +137,20 @@
 			const { series, stacked } = model;
 			const index = series.indexOf( s );
 			const w = Math.min( 24, slot - Math.min( 2, slot * 0.25 ) );
-			const d = points.map( ( { at, low, high } ) => {
+			const bar = ( at, bottom, top, radius ) => `M${ x( at ) - w / 2 } ${ bottom }V${ top + radius }q0 ${ -radius } ${ radius } ${ -radius }`
+				+ `h${ w - 2 * radius }q${ radius } 0 ${ radius } ${ radius }V${ bottom }Z`;
+			let whole = "", lower = "";
+			for ( const { at, low, high, middle } of points ) {
 				// Thin gap between stacked segments; only the top of the stack is rounded
 				const bottom = stacked && low - high > 4 && series.slice( 0, index ).some( o => isActive( o, at ) ) ? low - 2 : low;
 				const covered = stacked && series.slice( index + 1 ).some( o => isActive( o, at ) );
 				const radius = w >= 8 && !covered ? Math.min( 4, bottom - high ) : 0;
-				return `M${ x( at ) - w / 2 } ${ bottom }V${ high + radius }q0 ${ -radius } ${ radius } ${ -radius }`
-					+ `h${ w - 2 * radius }q${ radius } 0 ${ radius } ${ radius }V${ bottom }Z`;
-			} ).join( "" );
-			svgNode( "path", { d, fill: s.color }, svg );
+				whole += bar( at, bottom, high, radius );
+				// Follow the rounded corners when the upper part is thinner than them
+				if ( s.lower ) lower += bar( at, bottom, Math.min( bottom, middle ), Math.max( 0, radius - ( middle - high ) ) );
+			}
+			svgNode( "path", { d: whole, fill: s.lower ? `color-mix(in srgb, ${ s.color } 40%, var(--surface))` : s.color }, svg );
+			if ( s.lower ) svgNode( "path", { d: lower, fill: s.color }, svg );
 		}
 
 		function drawCurve ( { s, points } ) {
@@ -152,9 +159,11 @@
 				? [ [ x( p.at ) - slot / 2, p[ key ] ], [ x( p.at ) + slot / 2, p[ key ] ] ]
 				: [ [ x( p.at ), p[ key ] ] ] );
 			const high = line( "high" );
-			if ( model.stacked ) {
-				svgNode( "path", { d: `M${ high.concat( line( "low" ).reverse( ) ).join( "L" ) }Z`, fill: s.color, "fill-opacity": 0.2 }, svg );
-			}
+			const fill = ( top, opacity ) => svgNode( "path", {
+				d: `M${ top.concat( line( "low" ).reverse( ) ).join( "L" ) }Z`, fill: s.color, "fill-opacity": opacity,
+			}, svg );
+			if ( model.stacked || s.lower ) fill( high, 0.2 );
+			if ( s.lower ) fill( line( "middle" ), 0.4 );
 			svgNode( "path", {
 				d: `M${ high.join( "L" ) }`, fill: "none", stroke: s.color,
 				"stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round",

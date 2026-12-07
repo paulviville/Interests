@@ -3,17 +3,18 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>Loan simulator</title>
+	<title>Loans manager</title>
 	<link rel="icon" href="data:,">
 	<link rel="stylesheet" href="style.css">
 </head>
 <body>
 	<aside>
-		<h1>Loan simulator</h1>
+		<h1>Loans manager</h1>
 		<div id="files">
 			<div class="buttons">
 				<button type="button" id="save-file">Save to file</button>
 				<button type="button" id="load-file">Load file</button>
+				<button type="button" id="export-pdf">Export PDF</button>
 			</div>
 			<input type="file" id="file-input" accept=".json,application/json" hidden>
 			<p id="file-error" class="warning" role="alert"></p>
@@ -102,7 +103,7 @@
 				<input type="range" id="pan" min="0" step="1" aria-label="Start of the displayed period">
 			</div>
 			<div id="legend" role="group" aria-label="Displayed loans"></div>
-			<div id="tiles"></div>
+			<div id="tiles" class="tiles"></div>
 			<section class="card chart">
 				<h2>Remaining principal (€)</h2>
 				<p class="hint">Still owed at the end of each month. Dots mark loan changes.</p>
@@ -111,6 +112,7 @@
 			<section class="card chart">
 				<h2>Monthly payments (€)</h2>
 				<p class="hint">Regular payments, without early repayments and penalties.</p>
+				<p class="hint shades">For each loan: <span class="swatch principal"></span>principal <span class="swatch interest"></span>interest</p>
 				<div id="payment-chart"></div>
 			</section>
 			<details class="card" id="schedule">
@@ -119,6 +121,9 @@
 			</details>
 		</div>
 	</main>
+
+	<!-- Filled by app.js just before printing -->
+	<div id="report"></div>
 
 	<script src="Loan.js"></script>
 	<script src="Simulation.js"></script>

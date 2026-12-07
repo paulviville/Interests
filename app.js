@@ -52,7 +52,7 @@
 			actual: simulate( loan ),
 			original: simulate( { ...loan, changes: [ ] } ),
 		} ] ) );
-		$( "#save-file" ).disabled = !state.loans.length;
+		$( "#save-file" ).disabled = $( "#export-pdf" ).disabled = !state.loans.length;
 		renderLoans( );
 		renderChanges( );
 		renderResults( );
@@ -61,8 +61,9 @@
 
 	// ---- Simulation files
 
+	const day = [ today.getFullYear( ), today.getMonth( ) + 1, today.getDate( ) ].map( n => String( n ).padStart( 2, "0" ) ).join( "-" );
+
 	$( "#save-file" ).addEventListener( "click", ( ) => {
-		const day = [ today.getFullYear( ), today.getMonth( ) + 1, today.getDate( ) ].map( n => String( n ).padStart( 2, "0" ) ).join( "-" );
 		const url = URL.createObjectURL( new Blob( [ Simulation.stringify( state.loans ) ], { type: "application/json" } ) );
 		el( "a", { href: url, download: `loan-simulation-${ day }.json` } ).click( );
 		setTimeout( ( ) => URL.revokeObjectURL( url ), 10000 );
@@ -246,19 +247,26 @@
 		else update( );
 	}
 
-	function changeItem ( loan, change ) {
+	/** What a change does: { action, details: [ ], applied } */
+	function describeChange ( loan, change ) {
 		const effect = actual( loan ).applied[ change.id ];
-		const detail = ( text, className = "detail" ) => item.append( el( "div", { className }, text ) );
-		const item = el( "div", { className: change.id === editingChange ? "item selected" : "item" },
-			el( "strong", { }, dateText( change.at ) ) );
-		detail( change.type === "rate"
-			? `New rate: ${ change.rate }%`
-			: `Repay ${ money( change.amount ) }, ${ change.mode === "duration" ? "shorter loan" : "lower payment" }`, "" );
-		if ( !effect ) detail( "Not applied: nothing is owed on this loan at that date.", "warning" );
+		const details = [ ];
+		if ( !effect ) details.push( "Not applied: nothing is owed on this loan at that date" );
 		else if ( change.type === "repay" ) {
-			if ( effect.amount < change.amount ) detail( `Limited to the ${ money( effect.amount ) } still owed` );
-			detail( change.penalty ? `Penalty: ${ money( effect.penalty ) }` : "No penalty" );
+			if ( effect.amount < change.amount ) details.push( `Limited to the ${ money( effect.amount ) } still owed` );
+			details.push( change.penalty ? `Penalty: ${ money( effect.penalty ) }` : "No penalty" );
 		}
+		const action = change.type === "rate"
+			? `New rate: ${ change.rate }%`
+			: `Repay ${ money( change.amount ) }, ${ change.mode === "duration" ? "shorter loan" : "lower payment" }`;
+		return { action, details, applied: Boolean( effect ) };
+	}
+
+	function changeItem ( loan, change ) {
+		const { action, details, applied } = describeChange( loan, change );
+		const item = el( "div", { className: change.id === editingChange ? "item selected" : "item" },
+			el( "strong", { }, dateText( change.at ) ), el( "div", { }, action ),
+			...details.map( text => el( "div", { className: applied ? "detail" : "warning" }, text ) ) );
 		item.append( el( "div", { className: "actions" },
 			link( "Edit", ( ) => editChange( change ) ),
 			link( "Remove", ( ) => {
@@ -344,6 +352,14 @@
 		} ),
 	} ) );
 
+	/** Split of one or several payments between interest and principal */
+	function shares ( rows ) {
+		const sum = key => rows.reduce( ( total, row ) => total + row[ key ], 0 );
+		const interest = sum( "interest" ), principal = sum( "principal" );
+		const percent = Math.round( 100 * interest / ( interest + principal ) );
+		return `${ money( interest ) } interest (${ percent }%), ${ money( principal ) } principal (${ 100 - percent }%)`;
+	}
+
 	function tooltipContent ( at, key ) {
 		const content = el( "div", { }, dateText( at ) );
 		const entry = ( mark, value, name ) => content.append(
@@ -356,11 +372,15 @@
 		for ( const loan of [ ...loans ].reverse( ) ) {
 			const row = rowAt( loan, at );
 			entry( swatch( loan, "key" ), row[ key ], loan.name );
-			if ( key === "payment" ) note( `${ money( row.interest ) } interest, ${ money( row.principal ) } principal` );
+			if ( key === "payment" ) note( shares( [ row ] ) );
 			if ( row.early ) note( `Early repayment: ${ money( row.early ) }${ row.penalty ? ` + ${ money( row.penalty ) } penalty` : "" }` );
 			if ( loan.changes.some( c => c.type === "rate" && c.at === at ) ) note( `New rate: ${ row.rate }%` );
 		}
-		if ( loans.length > 1 ) entry( el( "span", { className: "key" } ), loans.reduce( ( sum, loan ) => sum + rowAt( loan, at )[ key ], 0 ), "Total" );
+		if ( loans.length > 1 ) {
+			const rows = loans.map( loan => rowAt( loan, at ) );
+			entry( el( "span", { className: "key" } ), rows.reduce( ( sum, row ) => sum + row[ key ], 0 ), "Total" );
+			if ( key === "payment" ) note( shares( rows ) );
+		}
 		return content;
 	}
 
@@ -376,15 +396,14 @@
 				$( "#legend" ).querySelectorAll( "input" )[ i ].focus( );
 			} } ),
 			swatch( loan ), loan.name ) ) );
-		renderTiles( );
+		const shown = visibleLoans( );
+		$( "#tiles" ).replaceChildren( ...( shown.length ? tiles( shown ) : [ "Tick a loan to display it." ] ) );
 		renderCharts( );
 		renderSchedule( );
 	}
 
-	function renderTiles ( ) {
-		const loans = visibleLoans( );
-		if ( !loans.length ) return $( "#tiles" ).replaceChildren( "Tick a loan to display it." );
-
+	/** Key figures of one or several loans */
+	function tiles ( loans ) {
 		const sum = f => loans.reduce( ( total, loan ) => total + f( loan ), 0 );
 		const first = Math.min( ...loans.map( loan => loan.start ) );
 		const last = Math.max( ...loans.map( loan => actual( loan ).end ) );
@@ -399,12 +418,26 @@
 
 		const tile = ( label, value, note = "" ) => el( "div", { },
 			el( "div", { className: "label" }, label ), el( "div", { className: "value" }, value ), el( "div", { className: "note" }, note ) );
-		$( "#tiles" ).replaceChildren(
+		return [
 			tile( "Borrowed", rounded( sum( loan => loan.amount ) ) ),
 			tile( "Highest monthly payment", money( peak.payment ), `from ${ dateText( peak.at ) }` ),
 			tile( "Total interest", rounded( interest ), penalties ? `plus ${ rounded( penalties ) } in penalties` : "" ),
 			tile( saved < -0.5 ? "Extra cost of changes" : "Saved by changes", rounded( Math.abs( saved ) ), penalties ? "after penalties" : "" ),
-			tile( "Last payment", dateText( last ) ) );
+			tile( "Last payment", dateText( last ) ),
+		];
+	}
+
+	const chartSeries = ( loans, key ) => loans.map( loan => ( {
+		id: loan.id, name: loan.name, color: color( loan ), start: loan.start,
+		values: actual( loan ).rows.map( row => row[ key ] ),
+		lower: key === "payment" ? actual( loan ).rows.map( row => row.principal ) : null,
+		marks: loan.changes.filter( c => actual( loan ).applied[ c.id ] ).map( c => c.at ),
+	} ) );
+
+	/** First month and number of months covered by the loans */
+	function period ( loans ) {
+		const first = Math.min( ...loans.map( loan => loan.start ) );
+		return { first, span: Math.max( ...loans.map( loan => actual( loan ).end ) ) - first + 1 };
 	}
 
 	function renderCharts ( ) {
@@ -415,8 +448,7 @@
 		$( "#zoom" ).value = state.zoom;
 		if ( !loans.length ) return;
 
-		const first = Math.min( ...loans.map( loan => loan.start ) );
-		const span = Math.max( ...loans.map( loan => actual( loan ).end ) ) - first + 1;
+		const { first, span } = period( loans );
 		const shown = Math.min( state.zoom || span, span );
 		state.pan = Math.min( state.pan, span - shown );
 		const pan = $( "#pan" );
@@ -431,27 +463,87 @@
 				columns: state.columns,
 				stacked: state.stacked,
 				selected: state.selectedAt,
-				series: loans.map( loan => ( {
-					id: loan.id, name: loan.name, color: color( loan ), start: loan.start,
-					values: actual( loan ).rows.map( row => row[ key ] ),
-					marks: loan.changes.filter( c => actual( loan ).applied[ c.id ] ).map( c => c.at ),
-				} ) ),
+				series: chartSeries( loans, key ),
 			} );
 		}
 	}
 
+	const tableRow = ( tag, cells, className = "" ) => el( "tr", { className }, ...cells.map( cell => el( tag, { }, cell ) ) );
+
+	/** Head and body of the month by month table */
+	const scheduleTable = loan => [
+		el( "thead", { }, tableRow( "th", [ "Month", "Rate", "Payment", "Interest", "Principal", "Early repayment", "Penalty", "Remaining" ] ) ),
+		el( "tbody", { }, ...actual( loan ).rows.map( row => tableRow( "td", [
+			dateText( row.at ), `${ row.rate }%`, money( row.payment ), money( row.interest ), money( row.principal ),
+			row.early ? money( row.early ) : "", row.penalty ? money( row.penalty ) : "", money( row.balance ),
+		], loan.changes.some( c => c.at === row.at ) ? "changed" : "" ) ) ),
+	];
+
 	function renderSchedule ( ) {
 		const loan = selectedLoan( ), details = $( "#schedule" );
 		details.querySelector( "summary" ).textContent = `Payment table: ${ loan.name }`;
-		if ( !details.open ) return;
-		const tr = ( tag, cells, className = "" ) => el( "tr", { className }, ...cells.map( text => el( tag, { }, text ) ) );
-		details.querySelector( "table" ).replaceChildren(
-			el( "thead", { }, tr( "th", [ "Month", "Rate", "Payment", "Interest", "Principal", "Early repayment", "Penalty", "Remaining" ] ) ),
-			el( "tbody", { }, ...actual( loan ).rows.map( row => tr( "td", [
-				dateText( row.at ), `${ row.rate }%`, money( row.payment ), money( row.interest ), money( row.principal ),
-				row.early ? money( row.early ) : "", row.penalty ? money( row.penalty ) : "", money( row.balance ),
-			], loan.changes.some( c => c.at === row.at ) ? "changed" : "" ) ) ) );
+		if ( details.open ) details.querySelector( "table" ).replaceChildren( ...scheduleTable( loan ) );
 	}
+
+	// ---- PDF export: the browser prints a report built for the occasion
+
+	const REPORT_WIDTH = 703; // printable width of an A4 page, in CSS pixels
+
+	/** Both graphs for the given loans: cumulative curves over their whole duration */
+	function reportCharts ( loans ) {
+		const { first, span } = period( loans );
+		return [ [ "Remaining principal (€)", "balance" ], [ "Monthly payments (€)", "payment" ] ].flatMap( ( [ title, key ] ) => {
+			const container = el( "div" );
+			createChart( container, { label: title, step: key === "payment" } ).render( {
+				from: first, to: first + span - 1, width: REPORT_WIDTH,
+				columns: false, stacked: true, selected: null, series: chartSeries( loans, key ),
+			} );
+			return [ el( "h2", { }, title ), ...( key === "payment" ? [ $( "main .shades" ).cloneNode( true ) ] : [ ] ), container ];
+		} );
+	}
+
+	function loanReport ( loan ) {
+		const section = el( "section", { },
+			el( "h1", { }, swatch( loan ), loan.name ),
+			el( "p", { className: "hint" }, `${ money( loan.amount ) } at ${ loan.rate }% over ${ loan.months } months, first payment in ${ dateText( loan.start ) }` ),
+			el( "div", { className: "tiles" }, ...tiles( [ loan ] ) ) );
+		if ( loan.changes.length ) {
+			section.append( el( "h2", { }, "Changes" ), el( "ul", { }, ...loan.changes.map( change => {
+				const { action, details } = describeChange( loan, change );
+				return el( "li", { }, `${ dateText( change.at ) }: ${ [ action, ...details ].join( ". " ) }` );
+			} ) ) );
+		}
+		section.append( ...reportCharts( [ loan ] ), el( "h2", { }, "Payment table" ), el( "table", { }, ...scheduleTable( loan ) ) );
+		return section;
+	}
+
+	function overviewReport ( loans ) {
+		return el( "section", { },
+			el( "h1", { }, "Loans overview" ),
+			el( "p", { className: "hint" }, `Simulation of ${ day }` ),
+			el( "div", { className: "tiles" }, ...tiles( loans ) ),
+			el( "table", { className: "loans" },
+				el( "thead", { }, tableRow( "th", [ "Loan", "Amount", "Initial rate", "First payment", "Last payment", "Initial monthly payment", "Interest", "Penalties" ] ) ),
+				el( "tbody", { }, ...loans.map( loan => {
+					const { rows, end, interest, penalty } = actual( loan );
+					const name = el( "span", { }, swatch( loan ), loan.name );
+					return tableRow( "td", [ name, money( loan.amount ), `${ loan.rate }%`, dateText( loan.start ), dateText( end ), money( rows[ 0 ].payment ), money( interest ), money( penalty ) ] );
+				} ) ) ),
+			...reportCharts( loans ) );
+	}
+
+	const pageTitle = document.title;
+	// Also used when printing from the browser menu
+	window.addEventListener( "beforeprint", ( ) => {
+		if ( !state.loans.length ) return;
+		$( "#report" ).replaceChildren( overviewReport( state.loans ), ...state.loans.map( loanReport ) );
+		document.title = `loans-${ day }`; // suggested file name
+	} );
+	window.addEventListener( "afterprint", ( ) => {
+		$( "#report" ).replaceChildren( );
+		document.title = pageTitle;
+	} );
+	$( "#export-pdf" ).addEventListener( "click", ( ) => window.print( ) );
 
 	$( "#schedule" ).addEventListener( "toggle", ( ) => selectedLoan( ) && renderSchedule( ) );
 	$( "#toolbar" ).addEventListener( "input", event => {

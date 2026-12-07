@@ -1,173 +1,89 @@
-// import AttributesContainer from "./AttributesContainer.js";
+/**
+ * Loan maths. No DOM access, so it can be tested with Node.
+ *
+ * Conventions
+ * - A date is a single integer: year * 12 + month (0-11).
+ * - `loan.start` is the month of the first payment.
+ * - Monthly rate = yearly rate / 12.
+ * - A rate change applies from the payment of its month onwards; the end date is kept.
+ * - An early repayment is made right after the regular payment of its month,
+ *   so it changes the payments from the following month.
+ * - Penalty = 6 months of interest on the amount repaid, paid on top of it.
+ *
+ * loan:   { amount, months, rate (% per year), start, changes: [ change ] }
+ * change: { id, type: "repay", at, amount, penalty: boolean, mode: "payment" | "duration" }
+ *      or { id, type: "rate", at, rate }
+ */
+( function ( ) {
+	const PENALTY_MONTHS = 6;
+	const EPSILON = 1e-6;
 
-export default class Loan {
-	// #months = new AttributesContainer( );
-	// #balance = this.#months.addAttribute( "balance" );
-	// #date = this.#months.addAttribute( "date" );
-	// #monthlyRate = this.#months.addAttribute( "monthlyRate" );
-	// #installments = this.#months.addAttribute( "installments" );
-	// #prepayments = this.#months.addAttribute( "prepayments" ); 
-	// #disbursments = this.#months.addAttribute( "disbursments" ); 
-	// #principalRepayments = this.#months.addAttribute( "principalRepayments" ); 
-	// #interestRepayments = this.#months.addAttribute( "interestRepayments" ); 
-	
-	#balances = [ ];
-	#monthlyRates = [ ];
-	#installments = [ ];
-	#prepayments = [ ];
-	#disbursments = [ ]; 
-	#principalRepayments = [ ]; 
-	#interestRepayments = [ ];
-
-	#startDate;
-	#yearlyRate; /// %
-	#principalAmount;
-	#duration; /// in months
-	#initialDuration;
-
-	constructor ( principalAmount, duration, yearlyRate, startDate ) {
-		console.log( `Loan - constructor ${principalAmount}, ${duration} months, ${yearlyRate}%` );
-		
-		this.#principalAmount = principalAmount;
-		this.#initialDuration = duration;
-		this.#duration = duration;
-		this.#yearlyRate = yearlyRate / 100;
-		this.#startDate = startDate;
-
-		this.#initializeData( );
+	/** Constant payment that clears `balance` in `months` payments */
+	function annuity ( balance, monthlyRate, months ) {
+		if ( monthlyRate === 0 ) return balance / months;
+		return balance * monthlyRate / -Math.expm1( -months * Math.log1p( monthlyRate ) );
 	}
 
-	#computeInstallment ( balance, duration, monthlyRate ) {
-		const l = balance;
-		const d = duration;
-		const r = monthlyRate;
-
-		return (l * r * Math.pow(1 + r, d) / (Math.pow(1 + r, d) - 1));
+	/** Number of payments needed to clear `balance`; the last one may be smaller */
+	function paymentsNeeded ( balance, monthlyRate, payment ) {
+		const n = monthlyRate === 0
+			? balance / payment
+			: -Math.log1p( -balance * monthlyRate / payment ) / Math.log1p( monthlyRate );
+		return Math.max( 1, Math.ceil( n - EPSILON ) );
 	}
 
-	#recomputeInstallment ( month ) {
-		const l = this.#balances[ month ] - this.#prepayments[ month ];
-		const d = this.#duration - month;
-		const r = this.#monthlyRates[ month ];
+	/**
+	 * Month by month schedule.
+	 * `applied` maps the id of each change that took effect to { amount, penalty }.
+	 */
+	function simulate ( loan ) {
+		const changes = loan.changes ?? [ ];
+		const rows = [ ];
+		const applied = { };
+		let balance = loan.amount;
+		let yearlyRate = loan.rate;
+		let r = yearlyRate / 1200;
+		let end = loan.months;
+		let payment = annuity( balance, r, end );
 
-		const installment = (l * r * Math.pow(1 + r, d) / (Math.pow(1 + r, d) - 1));
-		this.setInstallments( installment, this.#duration, month );
-	}
+		for ( let k = 0; k < end && balance > 0; ++k ) {
+			const at = loan.start + k;
+			const current = changes.filter( c => c.at === at );
 
-	#initializeData ( ) {
-		const monthlyRate = this.#yearlyRate / 12;
-		const initialInstallment = this.#computeInstallment( this.#principalAmount, this.#duration, monthlyRate );
-		console.log(initialInstallment)
-		for ( let month = 0; month < this.#duration; ++month ) {
-			this.#monthlyRates[ month ] = monthlyRate;
-			this.#installments[ month ] = initialInstallment;
-			this.#prepayments[ month ] = 0;
-			
-			// this.#balances[ month ] = this.#principalAmount - month * initialInstallment;
-		}
-
-		this.#interestRepayments[ 0 ] = this.#monthlyRates[ 0 ] * this.#principalAmount;
-		this.#principalRepayments[ 0 ] = this.#installments[ 0 ] - this.#interestRepayments[ 0 ];
-		this.#balances[ 0 ] = (1 + this.#monthlyRates[ 0 ]) * this.#principalAmount - this.#installments[ 0 ]
-		let principal = this.#principalAmount;
-
-		for ( let month = 0; month < this.#duration; ++month ) {
-			this.#interestRepayments[ month ] = (this.#monthlyRates[ month ] * principal);
-			this.#principalRepayments[ month ] = (this.#installments[ month ] - this.#interestRepayments[ month ]);
-			principal = ( principal - this.#principalRepayments[ month ] );
-			this.#balances[ month ] = principal;
-		}
-	}
-
-	// clear ( duration, offset = 0 ) {
-
-	// }
-
-	setInstallments ( installment, duration, offset = 0 ) {
-		for ( let month = offset; month < duration; ++month ) {
-			this.#installments[ month ] = installment;
-		}
-	}
-
-	setMonthlyRates ( monthlyRate, duration, offset = 0 ) {
-		for ( let month = offset; month < duration; ++month ) {
-			this.#monthlyRates[ month ] = monthlyRate;
-		}
-	}
-
-	computePayments ( duration, offset = 0 ) {
-		let principal = this.#balances[ offset ];
-
-		for ( let month = offset; month < duration; ++month ) {
-			principal -= this.#prepayments[ month ];
-			if ( principal < 0 ) {
-				principal = 0; 
+			for ( const change of current.filter( c => c.type === "rate" ) ) {
+				yearlyRate = change.rate;
+				r = yearlyRate / 1200;
+				payment = annuity( balance, r, end - k );
+				applied[ change.id ] = { };
 			}
-			this.#interestRepayments[ month ] = (this.#monthlyRates[ month ] * (principal));
-			this.#principalRepayments[ month ] = (this.#installments[ month ] - this.#interestRepayments[ month ]);
-			principal = ( principal - this.#principalRepayments[ month ] );
 
-			this.#balances[ month ] = principal;
+			const interest = balance * r;
+			const principal = k === end - 1 ? balance : Math.min( payment - interest, balance );
+			balance -= principal;
 
-		}
-	}
+			let early = 0;
+			let penalty = 0;
+			for ( const change of current.filter( c => c.type === "repay" ) ) {
+				if ( balance <= EPSILON ) break;
+				const amount = Math.min( change.amount, balance );
+				const fee = change.penalty ? amount * r * PENALTY_MONTHS : 0;
+				applied[ change.id ] = { amount, penalty: fee };
+				early += amount;
+				penalty += fee;
+				balance -= amount;
+				if ( balance <= EPSILON ) break;
 
-	earlyRepayment ( month, amount, computeInstallment = false ) {
-		this.#prepayments[ month ] = amount;
-		if ( computeInstallment ) {
-			this.#recomputeInstallment( month );
-		}
-
-	}
-
-	log ( detailedMonthly = true, detailedYearly = true ) {
-		let totalPrincipal = 0;
-		let totalInterests = 0;
-		let totalInstallments = 0;
-
-		let yearlyPrincipal = 0;
-		let yearlyInterests = 0;
-		let yearlyInstallment = 0;
-
-		for ( let m = 0; m < this.#duration; ++m ) {
-			if ( detailedMonthly )
-				 console.log( `${ m }| balance: ${this.#balances[ m ].toFixed( 2 )} | installment: ${this.#installments[ m ].toFixed( 2 )} | interest: ${this.#interestRepayments[ m ].toFixed( 2 )} | principal: ${this.#principalRepayments[ m ].toFixed( 2 )} | ${this.#prepayments[ m ]}` );
-			totalPrincipal += this.#principalRepayments[ m ];
-			totalInterests += this.#interestRepayments[ m ];
-			totalInstallments += this.#installments[ m ];
-
-			yearlyPrincipal += this.#principalRepayments[ m ];
-			yearlyInterests += this.#interestRepayments[ m ];
-			yearlyInstallment += this.#installments[ m ];
-
-			if ( detailedYearly && (m+1) % 12 == 0 ) {
-				console.log(`yearly: balance ${this.#balances[m].toFixed(2)} | principal ${ yearlyPrincipal.toFixed( 2 ) } | interests ${ yearlyInterests.toFixed( 2 ) } | installments ${ yearlyInstallment.toFixed( 2 ) }`)
-				yearlyPrincipal = 0;
-				yearlyInterests = 0;
-				yearlyInstallment = 0;
+				if ( change.mode === "duration" ) end = k + 1 + paymentsNeeded( balance, r, payment );
+				else payment = annuity( balance, r, end - k - 1 );
 			}
+
+			if ( balance <= EPSILON ) balance = 0;
+			rows.push( { at, rate: yearlyRate, payment: interest + principal, interest, principal, early, penalty, balance } );
 		}
 
-		console.log( `total interests: ${ totalInterests.toFixed( 2 ) } | total principal ${ totalPrincipal.toFixed( 2 ) } | total installments ${ totalInstallments.toFixed( 2 ) }` );
+		const sum = key => rows.reduce( ( total, row ) => total + row[ key ], 0 );
+		return { rows, applied, interest: sum( "interest" ), penalty: sum( "penalty" ), end: rows.at( -1 ).at };
 	}
 
-	logMonth ( m ) {
-		console.log( `${ m }| balance: ${this.#balances[ m ].toFixed( 2 )} | installment: ${this.#installments[ m ].toFixed( 2 )} | interest: ${this.#interestRepayments[ m ].toFixed( 2 )} | principal: ${this.#principalRepayments[ m ].toFixed( 2 )} | ${this.#prepayments[ m ]}` );
-	}
-
-	get balances ( ) {
-		return this.#balances;
-	}
-
-	get installments ( ) {
-		return this.#installments;
-	}
-
-	get interests ( ) {
-		return this.#interestRepayments;
-	}
-}
-
-// const r = interestRate / 12 / 100;
-// const newPrincipal = remainingPrincipal - prepayment;
-// const newDuration = Math.ceil(Math.log(monthlyPayment / (monthlyPayment - newPrincipal * r)) / Math.log(1 + r));
+	globalThis.LoanMath = { annuity, paymentsNeeded, simulate };
+} )( );

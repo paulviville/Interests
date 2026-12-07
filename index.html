@@ -1,16 +1,128 @@
 <!DOCTYPE html>
 <html lang="en">
-	<head>
-		<title>Interests</title>
-		<meta charset="utf-8">
-		<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-        <style>
-			body { margin : 0; max-width: 100%; max-height: 100%; margin: 0;}
-			canvas {width: 100%; height: 100%; max-width: 100%; max-height: 100%; margin: 0; display: block;}
-		</style>
-	</head>
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Loan simulator</title>
+	<link rel="icon" href="data:,">
+	<link rel="stylesheet" href="style.css">
+</head>
+<body>
+	<aside>
+		<h1>Loan simulator</h1>
+		<div id="files">
+			<div class="buttons">
+				<button type="button" id="save-file">Save to file</button>
+				<button type="button" id="load-file">Load file</button>
+			</div>
+			<input type="file" id="file-input" accept=".json,application/json" hidden>
+			<p id="file-error" class="warning" role="alert"></p>
+		</div>
 
-	<body>
-		<script type="module" src="main.js"></script>
-	</body>
+		<section>
+			<h2>Loans</h2>
+			<div id="loan-list"></div>
+			<button type="button" id="show-loan-form">Add a loan</button>
+
+			<form id="loan-form" class="card">
+				<h3 id="loan-form-title">Add a loan</h3>
+				<label>Name <input name="name" maxlength="40" placeholder="Optional" autocomplete="off"></label>
+				<label>Amount (€) <input name="amount" type="number" min="1" max="1000000000" step="any" value="146000" required></label>
+				<div class="row">
+					<label>Duration <input name="duration" type="number" min="1" step="1" value="25" required></label>
+					<label>Unit
+						<select name="unit"><option value="12">years</option><option value="1">months</option></select>
+					</label>
+				</div>
+				<label>Yearly interest rate (%) <input name="rate" type="number" min="0" max="100" step="any" value="3.55" required></label>
+				<div class="row">
+					<label>First payment <select name="month"></select></label>
+					<label>Year <input name="year" type="number" min="1950" max="2150" step="1" required></label>
+				</div>
+				<div class="buttons">
+					<button type="submit" class="primary">Add loan</button>
+					<button type="button" id="cancel-loan">Cancel</button>
+				</div>
+			</form>
+		</section>
+
+		<section id="change-section">
+			<h2>Change a loan</h2>
+			<form id="change-form" class="card">
+				<p class="hint">Click a month on a graph to fill in the loan and date.</p>
+				<label>Loan <select name="loan"></select></label>
+				<div class="row">
+					<label>Month <select name="month"></select></label>
+					<label>Year <input name="year" type="number" min="1950" max="2250" step="1" required></label>
+				</div>
+				<div class="segmented" role="radiogroup" aria-label="Type of change">
+					<label><input type="radio" name="type" value="repay" checked><span>Early repayment</span></label>
+					<label><input type="radio" name="type" value="rate"><span>New rate</span></label>
+				</div>
+				<fieldset id="repay-fields">
+					<label>Amount to repay (€) <input name="amount" type="number" min="0.01" step="any" value="15000" required></label>
+					<label class="check"><input type="checkbox" name="penalty" checked> Penalty (6 months of interest)</label>
+					<label class="check"><input type="radio" name="mode" value="payment" checked> Lower the monthly payment</label>
+					<label class="check"><input type="radio" name="mode" value="duration"> Shorten the loan</label>
+				</fieldset>
+				<fieldset id="rate-fields">
+					<label>New yearly rate (%) <input name="rate" type="number" min="0" max="100" step="any" value="3" required></label>
+					<p class="hint">The monthly payment is recomputed. The end date stays the same.</p>
+				</fieldset>
+				<div id="preview" aria-live="polite"></div>
+				<div class="buttons">
+					<button type="submit" class="primary">Apply change</button>
+					<button type="button" id="cancel-change">Cancel</button>
+				</div>
+			</form>
+			<div id="change-list"></div>
+		</section>
+	</aside>
+
+	<main>
+		<p id="empty">Add a loan to see its graphs.</p>
+		<div id="results">
+			<div id="toolbar">
+				<div class="segmented" role="radiogroup" aria-label="Graph style">
+					<label><input type="radio" name="style" value="curves"><span>Curves</span></label>
+					<label><input type="radio" name="style" value="columns"><span>Columns</span></label>
+				</div>
+				<div class="segmented" role="radiogroup" aria-label="Combine loans">
+					<label><input type="radio" name="stacked" value="yes"><span>Cumulative</span></label>
+					<label><input type="radio" name="stacked" value="no"><span>Separate</span></label>
+				</div>
+				<label class="inline">Period
+					<select id="zoom">
+						<option value="0">Everything</option>
+						<option value="120">10 years</option>
+						<option value="60">5 years</option>
+						<option value="24">2 years</option>
+					</select>
+				</label>
+				<input type="range" id="pan" min="0" step="1" aria-label="Start of the displayed period">
+			</div>
+			<div id="legend" role="group" aria-label="Displayed loans"></div>
+			<div id="tiles"></div>
+			<section class="card chart">
+				<h2>Remaining principal (€)</h2>
+				<p class="hint">Still owed at the end of each month. Dots mark loan changes.</p>
+				<div id="balance-chart"></div>
+			</section>
+			<section class="card chart">
+				<h2>Monthly payments (€)</h2>
+				<p class="hint">Regular payments, without early repayments and penalties.</p>
+				<div id="payment-chart"></div>
+			</section>
+			<details class="card" id="schedule">
+				<summary></summary>
+				<div class="scroll"><table></table></div>
+			</details>
+		</div>
+	</main>
+
+	<script src="Loan.js"></script>
+	<script src="Simulation.js"></script>
+	<script src="Chart.js"></script>
+	<script src="app.js"></script>
+</body>
 </html>

@@ -63,12 +63,13 @@
 				<fieldset id="repay-fields">
 					<label>Amount to repay (€) <input name="amount" type="number" min="0.01" step="any" value="15000" required></label>
 					<label class="check"><input type="checkbox" name="penalty" checked> Penalty (6 months of interest)</label>
-					<label class="check"><input type="radio" name="mode" value="payment" checked> Lower the monthly payment</label>
-					<label class="check"><input type="radio" name="mode" value="duration"> Shorten the loan</label>
 				</fieldset>
 				<fieldset id="rate-fields">
 					<label>New yearly rate (%) <input name="rate" type="number" min="0" max="100" step="any" value="3" required></label>
-					<p class="hint">The monthly payment is recomputed. The end date stays the same.</p>
+				</fieldset>
+				<fieldset>
+					<label class="check"><input type="radio" name="mode" value="payment" checked> <span id="mode-payment"></span></label>
+					<label class="check"><input type="radio" name="mode" value="duration"> <span id="mode-duration"></span></label>
 				</fieldset>
 				<div id="preview" aria-live="polite"></div>
 				<div class="buttons">
@@ -76,7 +77,6 @@
 					<button type="button" id="cancel-change">Cancel</button>
 				</div>
 			</form>
-			<div id="change-list"></div>
 		</section>
 	</aside>
 
@@ -104,9 +104,20 @@
 			</div>
 			<div id="legend" role="group" aria-label="Displayed loans"></div>
 			<div id="tiles" class="tiles"></div>
+			<section class="card" id="period" aria-live="polite">
+				<div class="period-head">
+					<h2></h2>
+					<button type="button" class="icon" id="clear-period" title="Clear the period" aria-label="Clear the period">
+						<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+					</button>
+				</div>
+				<p class="hint">Click and drag across a graph to see what is paid over a period.</p>
+				<div class="scroll"><table></table></div>
+			</section>
 			<section class="card chart">
 				<h2>Remaining principal (€)</h2>
 				<p class="hint">Still owed at the end of each month. Dots mark loan changes.</p>
+				<p class="hint shades"><span class="dash"></span>principal + interest left to pay</p>
 				<div id="balance-chart"></div>
 			</section>
 			<section class="card chart">

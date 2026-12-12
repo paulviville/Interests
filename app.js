@@ -169,16 +169,18 @@
 	function readChange ( ) {
 		const type = changeFields.type.value;
 		const common = { id: editingChange ?? "draft", type, at: readDate( changeFields ) };
+		const mode = changeFields.mode.value;
 		return type === "rate"
-			? { ...common, rate: changeFields.rate.valueAsNumber }
-			: { ...common, amount: changeFields.amount.valueAsNumber, penalty: changeFields.penalty.checked, mode: changeFields.mode.value };
+			? { ...common, rate: changeFields.rate.valueAsNumber, mode }
+			: { ...common, amount: changeFields.amount.valueAsNumber, penalty: changeFields.penalty.checked, mode };
 	}
 
 	const withoutChange = ( loan, id ) => loan.changes.filter( c => c.id !== id );
 	const withChange = ( loan, change ) => [ ...withoutChange( loan, change.id ), change ].sort( ( a, b ) => a.at - b.at );
 
-	function editChange ( change ) {
+	function editChange ( loan, change ) {
 		editingChange = change.id;
+		state.selectedId = loan.id;
 		state.selectedAt = change.at;
 		writeDate( changeFields, change.at );
 		changeFields.type.value = change.type;
@@ -186,8 +188,8 @@
 		else {
 			changeFields.amount.value = change.amount;
 			changeFields.penalty.checked = change.penalty;
-			changeFields.mode.value = change.mode;
 		}
+		changeFields.mode.value = change.mode ?? "payment"; // absent from rate changes saved by older versions
 		update( );
 		changeForm.scrollIntoView( { block: "nearest" } );
 	}
@@ -209,23 +211,33 @@
 		editingChange = null;
 		update( );
 	} );
-	$( "#cancel-change" ).addEventListener( "click", ( ) => { editingChange = null; renderChanges( ); } );
+	$( "#cancel-change" ).addEventListener( "click", ( ) => { editingChange = null; update( ); } );
 
 	// ---- Side panel
 
-	const link = ( text, onclick ) => el( "button", { type: "button", className: "link", onclick }, text );
+	const ICONS = {
+		Edit: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5l.7-3.2 7.6-7.6a1.4 1.4 0 0 1 2 0l.5.5a1.4 1.4 0 0 1 0 2l-7.6 7.6zM9.5 4l2.5 2.5"/></svg>',
+		Remove: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.6 9h6.8l.6-9M6.7 7v4M9.3 7v4"/></svg>',
+	};
+	const iconButton = ( action, target, onclick ) => el( "button", {
+		type: "button", className: "icon", innerHTML: ICONS[ action ], title: action, ariaLabel: `${ action } ${ target }`, onclick,
+	} );
+	const actions = ( target, edit, remove ) => el( "div", { className: "actions" },
+		iconButton( "Edit", target, edit ), iconButton( "Remove", target, remove ) );
 
 	function renderLoans ( ) {
 		$( "#loan-list" ).replaceChildren( ...state.loans.map( loan => {
 			const { rows, end } = actual( loan );
 			const selected = loan.id === state.selectedId;
 			const select = el( "button", { type: "button", className: "select", ariaPressed: selected, onclick: ( ) => selectLoan( loan.id ) },
-				swatch( loan ), el( "strong", { }, loan.name ),
+				el( "div", { className: "title" }, swatch( loan ), el( "strong", { }, loan.name ) ),
 				el( "div", { className: "detail" }, `${ money( loan.amount ) } at ${ loan.rate }%` ),
 				el( "div", { className: "detail" }, `${ money( rows[ 0 ].payment ) } a month at first` ),
 				el( "div", { className: "detail" }, `${ dateText( loan.start ) } to ${ dateText( end ) }` ) );
-			return el( "div", { className: selected ? "item selected" : "item" }, select,
-				el( "div", { className: "actions" }, link( "Edit", ( ) => openLoanForm( loan ) ), link( "Remove", ( ) => removeLoan( loan ) ) ) );
+			const item = el( "div", { className: selected ? "item selected" : "item" },
+				el( "div", { className: "entry" }, select, actions( loan.name, ( ) => openLoanForm( loan ), ( ) => removeLoan( loan ) ) ) );
+			if ( loan.changes.length ) item.append( el( "ul", { className: "changes" }, ...loan.changes.map( change => changeItem( loan, change ) ) ) );
+			return item;
 		} ) );
 
 		const open = loanFormOpen || !state.loans.length;
@@ -256,25 +268,25 @@
 			if ( effect.amount < change.amount ) details.push( `Limited to the ${ money( effect.amount ) } still owed` );
 			details.push( change.penalty ? `Penalty: ${ money( effect.penalty ) }` : "No penalty" );
 		}
-		const action = change.type === "rate"
-			? `New rate: ${ change.rate }%`
-			: `Repay ${ money( change.amount ) }, ${ change.mode === "duration" ? "shorter loan" : "lower payment" }`;
+		else if ( effect.forced ) details.push( "The previous payment was too low to repay the loan at this rate, so it was raised" );
+		const result = change.mode === "duration" && !effect?.forced
+			? effect?.raised ? "longer loan" : "shorter loan"
+			: effect?.raised ? "higher payment" : "lower payment";
+		const action = `${ change.type === "rate" ? `New rate: ${ change.rate }%` : `Repay ${ money( change.amount ) }` }${ effect ? `, ${ result }` : "" }`;
 		return { action, details, applied: Boolean( effect ) };
 	}
 
 	function changeItem ( loan, change ) {
 		const { action, details, applied } = describeChange( loan, change );
-		const item = el( "div", { className: change.id === editingChange ? "item selected" : "item" },
-			el( "strong", { }, dateText( change.at ) ), el( "div", { }, action ),
-			...details.map( text => el( "div", { className: applied ? "detail" : "warning" }, text ) ) );
-		item.append( el( "div", { className: "actions" },
-			link( "Edit", ( ) => editChange( change ) ),
-			link( "Remove", ( ) => {
+		return el( "li", { className: change.id === editingChange ? "entry editing" : "entry" },
+			el( "div", { className: "title" }, el( "strong", { }, dateText( change.at ) ) ),
+			el( "div", { }, action ),
+			...details.map( text => el( "div", { className: applied ? "detail" : "warning" }, text ) ),
+			actions( `${ loan.name }, ${ dateText( change.at ) }`, ( ) => editChange( loan, change ), ( ) => {
 				loan.changes = withoutChange( loan, change.id );
 				if ( editingChange === change.id ) editingChange = null;
 				update( );
-			} ) ) );
-		return item;
+			} ) );
 	}
 
 	function renderChanges ( ) {
@@ -286,8 +298,6 @@
 		changeFields.loan.value = loan.id;
 		changeSubmit.textContent = editingChange === null ? "Apply change" : "Save change";
 		$( "#cancel-change" ).hidden = editingChange === null;
-		$( "#change-list" ).replaceChildren( ...loan.changes.map( change => changeItem( loan, change ) ) );
-		if ( loan.changes.length ) $( "#change-list" ).prepend( el( "h3", { }, `Changes to ${ loan.name }` ) );
 		renderPreview( );
 	}
 
@@ -299,13 +309,17 @@
 		$( "#repay-fields" ).hidden = $( "#repay-fields" ).disabled = isRate;
 
 		const loan = selectedLoan( ), preview = $( "#preview" );
+		const change = readChange( );
+		const before = simulate( { ...loan, changes: withoutChange( loan, change.id ) } );
+		const raised = isRate && change.rate > ( before.rows[ change.at - loan.start ]?.rate ?? loan.rate );
+		$( "#mode-payment" ).textContent = raised ? "Raise the monthly payment" : "Lower the monthly payment";
+		$( "#mode-duration" ).textContent = raised ? "Lengthen the loan" : "Shorten the loan";
+
 		preview.replaceChildren( );
 		preview.hidden = !changeForm.matches( ":valid" );
 		changeSubmit.disabled = false;
 		if ( preview.hidden ) return;
 
-		const change = readChange( );
-		const before = simulate( { ...loan, changes: withoutChange( loan, change.id ) } );
 		const after = simulate( { ...loan, changes: withChange( loan, change ) } );
 		const effect = after.applied[ change.id ];
 		if ( !effect ) {
@@ -313,6 +327,12 @@
 			preview.append( el( "span", { className: "warning" }, change.at < loan.start
 				? `This loan starts in ${ dateText( loan.start ) }.`
 				: `Nothing is left to repay: this loan ends in ${ dateText( before.end ) }.` ) );
+			return;
+		}
+
+		if ( effect.forced ) {
+			changeSubmit.disabled = true;
+			preview.append( el( "span", { className: "warning" }, "The current payment is too low to repay the loan at this rate. Raise the monthly payment instead." ) );
 			return;
 		}
 
@@ -349,6 +369,13 @@
 				// Bring the form into view; no effect on narrow screens, where the panel does not scroll
 				$( "aside" ).scrollTop = $( "#change-section" ).offsetTop - 16;
 			},
+			onRange: ( range, done ) => {
+				state.range = range;
+				if ( done ) return update( );
+				// Live while dragging: only the shading and the totals
+				charts.forEach( c => c.chart.setRange( range ) );
+				renderPeriod( );
+			},
 		} ),
 	} ) );
 
@@ -358,6 +385,12 @@
 		const interest = sum( "interest" ), principal = sum( "principal" );
 		const percent = Math.round( 100 * interest / ( interest + principal ) );
 		return `${ money( interest ) } interest (${ percent }%), ${ money( principal ) } principal (${ 100 - percent }%)`;
+	}
+
+	function stillToPay ( rows ) {
+		const interest = rows.reduce( ( total, row ) => total + row.interestLeft, 0 );
+		const balance = rows.reduce( ( total, row ) => total + row.balance, 0 );
+		return `+ ${ money( interest ) } interest left = ${ money( balance + interest ) }`;
 	}
 
 	function tooltipContent ( at, key ) {
@@ -372,14 +405,14 @@
 		for ( const loan of [ ...loans ].reverse( ) ) {
 			const row = rowAt( loan, at );
 			entry( swatch( loan, "key" ), row[ key ], loan.name );
-			if ( key === "payment" ) note( shares( [ row ] ) );
+			note( key === "payment" ? shares( [ row ] ) : stillToPay( [ row ] ) );
 			if ( row.early ) note( `Early repayment: ${ money( row.early ) }${ row.penalty ? ` + ${ money( row.penalty ) } penalty` : "" }` );
 			if ( loan.changes.some( c => c.type === "rate" && c.at === at ) ) note( `New rate: ${ row.rate }%` );
 		}
 		if ( loans.length > 1 ) {
 			const rows = loans.map( loan => rowAt( loan, at ) );
 			entry( el( "span", { className: "key" } ), rows.reduce( ( sum, row ) => sum + row[ key ], 0 ), "Total" );
-			if ( key === "payment" ) note( shares( rows ) );
+			note( key === "payment" ? shares( rows ) : stillToPay( rows ) );
 		}
 		return content;
 	}
@@ -399,6 +432,7 @@
 		const shown = visibleLoans( );
 		$( "#tiles" ).replaceChildren( ...( shown.length ? tiles( shown ) : [ "Tick a loan to display it." ] ) );
 		renderCharts( );
+		renderPeriod( );
 		renderSchedule( );
 	}
 
@@ -431,6 +465,7 @@
 		id: loan.id, name: loan.name, color: color( loan ), start: loan.start,
 		values: actual( loan ).rows.map( row => row[ key ] ),
 		lower: key === "payment" ? actual( loan ).rows.map( row => row.principal ) : null,
+		extra: key === "balance" ? actual( loan ).rows.map( row => row.interestLeft ) : null,
 		marks: loan.changes.filter( c => actual( loan ).applied[ c.id ] ).map( c => c.at ),
 	} ) );
 
@@ -463,10 +498,47 @@
 				columns: state.columns,
 				stacked: state.stacked,
 				selected: state.selectedAt,
+				range: state.range ?? null,
 				series: chartSeries( loans, key ),
 			} );
 		}
 	}
+
+	/** Totals paid over the period chosen on a graph, for the displayed loans */
+	function renderPeriod ( ) {
+		const range = state.range;
+		const card = $( "#period" );
+		card.hidden = !visibleLoans( ).length;
+		card.querySelector( "h2" ).textContent = range
+			? `${ dateText( range.from ) } to ${ dateText( range.to ) }, ${ range.to - range.from + 1 } month${ range.to > range.from ? "s" : "" }`
+			: "Totals over a period";
+		$( "#clear-period" ).hidden = !range;
+		card.querySelector( ".hint" ).hidden = Boolean( range );
+		card.querySelector( ".scroll" ).hidden = !range;
+		if ( !range ) return;
+
+		const lines = visibleLoans( ).map( loan => {
+			const rows = actual( loan ).rows.filter( row => row.at >= range.from && row.at <= range.to );
+			return { loan, rows };
+		} ).filter( line => line.rows.length );
+		const columns = [ "payment", "interest", "principal", "early", "penalty" ];
+		const totals = rows => {
+			const sums = columns.map( key => rows.reduce( ( total, row ) => total + row[ key ], 0 ) );
+			return [ ...sums, sums[ 0 ] + sums[ 3 ] + sums[ 4 ] ];
+		};
+		const cells = ( name, rows, owed ) => [ name, ...totals( rows ).map( money ), money( owed ) ];
+
+		const body = lines.map( ( { loan, rows } ) =>
+			tableRow( "td", cells( el( "span", { }, swatch( loan ), loan.name ), rows, rows.at( -1 ).balance ) ) );
+		if ( lines.length > 1 ) {
+			body.push( tableRow( "td", cells( "Total", lines.flatMap( line => line.rows ), lines.reduce( ( sum, line ) => sum + line.rows.at( -1 ).balance, 0 ) ), "total" ) );
+		}
+		if ( !lines.length ) body.push( tableRow( "td", [ "No payment in this period" ] ) );
+		card.querySelector( "table" ).replaceChildren(
+			el( "thead", { }, tableRow( "th", [ "Loan", "Payments", "Interest", "Principal", "Early repayments", "Penalties", "Total paid", "Still owed after" ] ) ),
+			el( "tbody", { }, ...body ) );
+	}
+	$( "#clear-period" ).addEventListener( "click", ( ) => { state.range = null; update( ); } );
 
 	const tableRow = ( tag, cells, className = "" ) => el( "tr", { className }, ...cells.map( cell => el( tag, { }, cell ) ) );
 
@@ -476,7 +548,7 @@
 		el( "tbody", { }, ...actual( loan ).rows.map( row => tableRow( "td", [
 			dateText( row.at ), `${ row.rate }%`, money( row.payment ), money( row.interest ), money( row.principal ),
 			row.early ? money( row.early ) : "", row.penalty ? money( row.penalty ) : "", money( row.balance ),
-		], loan.changes.some( c => c.at === row.at ) ? "changed" : "" ) ) ),
+		], `${ loan.changes.some( c => c.at === row.at ) ? "changed" : "" } ${ row.at % 12 === 11 ? "year-end" : "" }` ) ) ),
 	];
 
 	function renderSchedule ( ) {
@@ -498,7 +570,7 @@
 				from: first, to: first + span - 1, width: REPORT_WIDTH,
 				columns: false, stacked: true, selected: null, series: chartSeries( loans, key ),
 			} );
-			return [ el( "h2", { }, title ), ...( key === "payment" ? [ $( "main .shades" ).cloneNode( true ) ] : [ ] ), container ];
+			return [ el( "h2", { }, title ), $( `.chart:has( #${ key }-chart ) .shades` ).cloneNode( true ), container ];
 		} );
 	}
 
@@ -513,7 +585,7 @@
 				return el( "li", { }, `${ dateText( change.at ) }: ${ [ action, ...details ].join( ". " ) }` );
 			} ) ) );
 		}
-		section.append( ...reportCharts( [ loan ] ), el( "h2", { }, "Payment table" ), el( "table", { }, ...scheduleTable( loan ) ) );
+		section.append( ...reportCharts( [ loan ] ), el( "h2", { }, "Payment table" ), el( "table", { className: "schedule" }, ...scheduleTable( loan ) ) );
 		return section;
 	}
 

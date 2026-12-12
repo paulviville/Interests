@@ -76,6 +76,40 @@ test( "rate change recomputes the payment from that month", ( ) => {
 	near( s.rows[ 100 ].payment, annuity( plain.rows[ 99 ].balance, 0.05 / 12, 200 ) );
 } );
 
+test( "rate change keeping the payment moves the end date", ( ) => {
+	const plain = run( );
+	const lower = run( { type: "rate", k: 100, rate: 2, mode: "duration" } );
+	checkLedger( lower );
+	near( lower.rows[ 100 ].payment, plain.rows[ 0 ].payment );
+	near( lower.rows.at( -2 ).payment, plain.rows[ 0 ].payment );
+	assert.ok( lower.rows.length < 300 );
+	assert.deepEqual( lower.applied[ 0 ], { raised: false, forced: false } );
+	assert.ok( lower.interest < run( { type: "rate", k: 100, rate: 2, mode: "payment" } ).interest );
+
+	const higher = run( { type: "rate", k: 100, rate: 5, mode: "duration" } );
+	checkLedger( higher );
+	near( higher.rows[ 300 ].payment, plain.rows[ 0 ].payment );
+	assert.ok( higher.rows.length > 300 );
+	assert.deepEqual( higher.applied[ 0 ], { raised: true, forced: false } );
+
+	assert.equal( run( { type: "rate", k: 100, rate: 3.55, mode: "duration" } ).rows.length, 300 );
+} );
+
+test( "payment is recomputed when it cannot repay the loan at the new rate", ( ) => {
+	const s = run( { type: "rate", k: 10, rate: 9, mode: "duration" } );
+	checkLedger( s );
+	assert.equal( s.rows.length, 300 );
+	assert.deepEqual( s.applied[ 0 ], { raised: true, forced: true } );
+	near( s.interest, run( { type: "rate", k: 10, rate: 9, mode: "payment" } ).interest );
+} );
+
+test( "interest left is the interest of all later payments", ( ) => {
+	const s = run( repay( 26, 15000, "payment" ), { type: "rate", k: 100, rate: 2, mode: "duration" } );
+	near( s.rows[ 0 ].interestLeft, s.interest - s.rows[ 0 ].interest );
+	near( s.rows[ 50 ].interestLeft, s.rows.slice( 51 ).reduce( ( sum, row ) => sum + row.interest, 0 ) );
+	assert.equal( s.rows.at( -1 ).interestLeft, 0 );
+} );
+
 test( "repayment is capped at the balance, and later changes are not applied", ( ) => {
 	const s = run( repay( 50, 1e9, "payment", true ), repay( 60, 1000, "payment" ) );
 	checkLedger( s );
@@ -89,7 +123,7 @@ test( "random combinations of changes stay consistent", ( ) => {
 	const random = ( ) => ( seed = seed * 16807 % 2147483647 ) / 2147483647;
 	for ( let i = 0; i < 2000; ++i ) {
 		checkLedger( run( ...Array.from( { length: 5 }, ( ) => random( ) < 0.3
-			? { type: "rate", k: Math.floor( random( ) * 300 ), rate: random( ) < 0.2 ? 0 : random( ) * 12 }
+			? { type: "rate", k: Math.floor( random( ) * 300 ), rate: random( ) < 0.2 ? 0 : random( ) * 12, mode: random( ) < 0.5 ? "payment" : "duration" }
 			: repay( Math.floor( random( ) * 300 ), random( ) * 40000, random( ) < 0.5 ? "payment" : "duration", random( ) < 0.5 ) ) ) );
 	}
 } );

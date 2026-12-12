@@ -65,11 +65,13 @@
 
 	function readChange ( change, id, where ) {
 		const common = { id, type: change?.type, at: month( change?.date, 2250, `${ where }: date` ) };
-		if ( change.type === "rate" ) return { ...common, rate: number( change.rate, 0, 100, `${ where }: rate` ) };
-		if ( change.type !== "repay" ) throw new Error( `${ where }: type must be "repay" or "rate".` );
-		if ( ![ "payment", "duration" ].includes( change.mode ) ) throw new Error( `${ where }: mode must be "payment" or "duration".` );
+		if ( ![ "repay", "rate" ].includes( change.type ) ) throw new Error( `${ where }: type must be "repay" or "rate".` );
+		// Rate changes had no mode in older files: they always recomputed the payment
+		const mode = change.mode ?? ( change.type === "rate" ? "payment" : undefined );
+		if ( ![ "payment", "duration" ].includes( mode ) ) throw new Error( `${ where }: mode must be "payment" or "duration".` );
+		if ( change.type === "rate" ) return { ...common, rate: number( change.rate, 0, 100, `${ where }: rate` ), mode };
 		if ( typeof change.penalty !== "boolean" ) throw new Error( `${ where }: penalty must be true or false.` );
-		return { ...common, amount: number( change.amount, 0.01, Infinity, `${ where }: amount` ), penalty: change.penalty, mode: change.mode };
+		return { ...common, amount: number( change.amount, 0.01, Infinity, `${ where }: amount` ), penalty: change.penalty, mode };
 	}
 
 	function number ( value, min, max, label ) {

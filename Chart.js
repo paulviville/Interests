@@ -2,12 +2,15 @@
  * SVG time chart, one value per loan and per month.
  *
  * render( model ) with model:
- *   series:   [ { id, name, color, start, values: [ ], lower: [ ], marks: [ month ] } ]
+ *   series:   [ { id, name, color, start, values: [ ], lower: [ ], extra: [ ], marks: [ month ] } ]
  *             `lower` is optional: the part of each value drawn darker, at the bottom
+ *             `extra` is optional: an amount on top of each value, shown as a dashed line.
+ *             Cumulative loans share one dashed line, for their total.
  *   from, to: displayed months (inclusive)
  *   columns:  columns or curves
  *   stacked:  cumulative or separate. Separate loans get one panel each, except plain curves.
  *   selected: highlighted month or null
+ *   range:    highlighted period { from, to } or null
  *   width:    optional, for a chart that is not displayed yet. Default: the width of its container.
  */
 ( function ( ) {
@@ -41,14 +44,15 @@
 	/**
 	 * options: {
 	 *   label, step: draw curves as steps, tooltip( month ): Node,
-	 *   onHover( month | null ), onSelect( month, loanId | null )
+	 *   onHover( month | null ), onSelect( month, loanId | null ),
+ *   onRange( { from, to } | null, done ): while dragging across the chart, and once when released
 	 * }
 	 */
 	function createChart ( container, options ) {
 		container.className = "plot";
 		const svg = svgNode( "svg", {
 			tabindex: 0, role: "group",
-			"aria-label": `${ options.label }. Use the left and right arrows to read months, Enter to select one.`,
+			"aria-label": `${ options.label }. Use the left and right arrows to read months, Enter to select one, Shift and the arrows to total a period.`,
 		}, container );
 		const tooltip = document.createElement( "div" );
 		tooltip.className = "tooltip";
@@ -56,10 +60,13 @@
 		tooltip.setAttribute( "role", "status" );
 		container.append( tooltip );
 
-		let model, panels, slot, x, hoverLine, hovered = null;
+		let model, panels, slot, x, band, hoverLine, hovered = null;
+		let drag = null; // { anchor, startX, moved } while the pointer is down
+		let keyAnchor = null; // first month of a period chosen with Shift and the arrows
 
 		const isActive = ( s, at ) => at >= s.start && at < s.start + s.values.length;
 		const valueAt = ( s, at ) => isActive( s, at ) ? s.values[ at - s.start ] : 0;
+		const fullValueAt = ( s, at ) => valueAt( s, at ) + ( isActive( s, at ) && s.extra ? s.extra[ at - s.start ] : 0 );
 		const verticalLine = at => panels.map( p => `M${ x( at ) } ${ p.top }V${ p.bottom }` ).join( "" );
 
 		/** Highest value over the whole timeline, so the scale does not move when panning */
@@ -68,7 +75,7 @@
 			const last = Math.max( ...series.map( s => s.start + s.values.length - 1 ) );
 			let max = 0;
 			for ( let at = first; at <= last; ++at ) {
-				const values = series.map( s => valueAt( s, at ) );
+				const values = series.map( s => fullValueAt( s, at ) );
 				max = Math.max( max, stacked ? values.reduce( ( a, b ) => a + b, 0 ) : Math.max( ...values ) );
 			}
 			return max || 1;
@@ -86,10 +93,11 @@
 			const groups = split ? series.map( s => [ s ] ) : [ series ];
 			const panelHeight = split ? Math.max( 80, HEIGHT / groups.length ) : HEIGHT;
 			const max = highest( model );
-			const step = niceStep( max, split ? 2 : 5 );
+			const step = niceStep( max, split ? 3 : 5 );
 			const top = Math.ceil( max / step - 1e-9 ) * step;
 
 			svg.replaceChildren( );
+			band = svgNode( "g", { }, svg ); // behind everything else
 			let offset = split ? 0 : MARGIN.top;
 			panels = groups.map( group => {
 				if ( split ) {
@@ -112,11 +120,13 @@
 						const low = stacked ? base.get( at ) ?? 0 : 0;
 						const high = low + valueAt( s, at );
 						base.set( at, high );
-						points.push( { at, low: y( low ), high: y( high ), middle: s.lower && y( low + s.lower[ at - s.start ] ) } );
+						points.push( { at, low: y( low ), high: y( high ), middle: s.lower && y( low + s.lower[ at - s.start ] ), full: y( low + fullValueAt( s, at ) ) } );
 					}
 					panel.layers.push( { s, points } );
 				}
 				for ( const layer of panel.layers ) ( columns ? drawColumns : drawCurve )( layer );
+				if ( stacked ) drawExtra( group, y );
+				else for ( const s of group ) drawExtra( [ s ], y );
 				for ( const layer of panel.layers ) drawMarks( layer );
 				offset = panel.bottom;
 				return panel;
@@ -130,7 +140,21 @@
 				svgNode( "path", { d: verticalLine( model.selected ), stroke: "var(--ink)", "stroke-width": 1.5 }, svg );
 			}
 			hoverLine = svgNode( "path", { stroke: "var(--ink-2)" }, svg );
+			setRange( model.range );
 			hover( null );
+		}
+
+		/** Shade the period on every panel */
+		function setRange ( range ) {
+			model.range = range;
+			band.replaceChildren( );
+			if ( !range || range.to < model.from || range.from > model.to ) return;
+			const left = x( Math.max( range.from, model.from ) ) - slot / 2;
+			const right = x( Math.min( range.to, model.to ) ) + slot / 2;
+			for ( const p of panels ) {
+				svgNode( "rect", { x: left, y: p.top, width: right - left, height: p.bottom - p.top, fill: "var(--ink)", "fill-opacity": 0.07 }, band );
+				svgNode( "path", { d: `M${ left } ${ p.top }V${ p.bottom }M${ right } ${ p.top }V${ p.bottom }`, stroke: "var(--ink-2)", "stroke-dasharray": "2 3" }, band );
+			}
 		}
 
 		function drawColumns ( { s, points } ) {
@@ -167,6 +191,21 @@
 			svgNode( "path", {
 				d: `M${ high.join( "L" ) }`, fill: "none", stroke: s.color,
 				"stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round",
+			}, svg );
+		}
+
+		/** Dashed line for the total of the given loans, extra included */
+		function drawExtra ( group, y ) {
+			if ( !group.some( s => s.extra ) ) return;
+			let d = "", drawing = false;
+			for ( let at = model.from; at <= model.to; ++at ) {
+				const active = group.some( s => isActive( s, at ) );
+				if ( active ) d += `${ drawing ? "L" : "M" }${ x( at ) } ${ y( group.reduce( ( sum, s ) => sum + fullValueAt( s, at ), 0 ) ) }`;
+				drawing = active;
+			}
+			svgNode( "path", {
+				d, class: "extra", fill: "none", stroke: group.length > 1 ? "var(--ink-2)" : group[ 0 ].color,
+				"stroke-width": 2, "stroke-dasharray": "6 4", "stroke-linejoin": "round",
 			}, svg );
 		}
 
@@ -218,38 +257,62 @@
 			for ( const { s, points } of panel.layers ) {
 				const p = points.find( point => point.at === at );
 				if ( !p ) continue;
-				const distance = model.stacked ? Math.max( 0, p.high - py, py - p.low ) : Math.abs( py - p.high );
+				const distance = model.stacked ? Math.max( 0, p.high - py, py - p.low ) : Math.min( Math.abs( py - p.high ), Math.abs( py - p.full ) );
 				if ( distance < bestDistance ) [ best, bestDistance ] = [ s.id, distance ];
 			}
 			return best;
 		}
 
+		const period = ( a, b ) => ( { from: Math.min( a, b ), to: Math.max( a, b ) } );
+
+		// A click selects a month; a drag of a few pixels or more selects a period
+		svg.addEventListener( "pointerdown", event => {
+			if ( event.button !== 0 ) return;
+			drag = { anchor: locate( event ).at, startX: event.clientX, moved: false };
+			svg.setPointerCapture( event.pointerId );
+		} );
 		svg.addEventListener( "pointermove", event => {
 			const { at, py } = locate( event );
+			if ( drag && Math.abs( event.clientX - drag.startX ) > 6 ) {
+				drag.moved = true;
+				options.onRange( period( drag.anchor, at ), false );
+			}
 			options.onHover( at );
-			hover( at, true, py );
+			hover( at, !drag?.moved, py );
 		} );
-		svg.addEventListener( "pointerleave", ( ) => options.onHover( null ) );
-		svg.addEventListener( "blur", ( ) => options.onHover( null ) );
-		svg.addEventListener( "click", event => {
+		svg.addEventListener( "pointerup", event => {
+			if ( !drag ) return;
 			const { at, py } = locate( event );
+			const { anchor, moved } = drag;
+			drag = null;
+			if ( moved ) return options.onRange( period( anchor, at ), true );
 			const id = loanAt( at, py );
 			if ( id !== null ) options.onSelect( at, id );
 		} );
+		svg.addEventListener( "pointercancel", ( ) => { drag = null; } );
+		svg.addEventListener( "pointerleave", ( ) => drag || options.onHover( null ) );
+		svg.addEventListener( "blur", ( ) => { keyAnchor = null; options.onHover( null ); } );
 		svg.addEventListener( "keydown", event => {
 			const move = { ArrowLeft: -1, ArrowRight: 1 }[ event.key ];
 			const current = hovered ?? model.selected ?? model.from;
 			if ( move ) {
 				const at = Math.min( model.to, Math.max( model.from, current + move ) );
+				if ( event.shiftKey ) {
+					keyAnchor ??= current;
+					options.onRange( period( keyAnchor, at ), true );
+				} else keyAnchor = null;
 				options.onHover( at );
 				hover( at, true, panels[ 0 ].top + 60 );
 			} else if ( event.key === "Enter" || event.key === " " ) {
 				options.onSelect( current, null );
+			} else if ( event.key === "Escape" && model.range ) {
+				keyAnchor = null;
+				options.onRange( null, true );
 			} else return;
 			event.preventDefault( );
 		} );
 
-		return { render, hover };
+		return { render, hover, setRange };
 	}
 
 	globalThis.createChart = createChart;
